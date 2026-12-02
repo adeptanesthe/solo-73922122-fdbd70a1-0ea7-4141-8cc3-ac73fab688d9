@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>单号 {{ o.order_id }}</h1>
+<div class="card">
+  <table>
+    <tr><td>卖家</td><td>{{ o.seller_id }}</td></tr>
+    <tr><td>票种</td><td>{{ o.side|yesno_zh }}</td></tr>
+    <tr><td>挂出份数</td><td class="num">{{ o.qty_total }}</td></tr>
+    <tr><td>已成交</td><td class="num">{{ o.qty_filled }}</td></tr>
+    <tr><td>已撤/失效份数</td><td class="num">{{ o.qty_cancelled }}</td></tr>
+    <tr><td>余量</td><td class="num">{{ o.remaining }}</td></tr>
+    <tr><td>状态</td><td><span class="pill {{ o.status }}">{{ o.status|yesno_zh }}</span></td></tr>
+    <tr><td>创建时间</td><td>{{ o.created_at }}</td></tr>
+  </table>
+  {% if o.status == 'open' %}
+  <form method="post" action="/web/orders/{{ o.order_id }}/cancel">
+    <button class="gray" type="submit">撤销余单并解锁</button>
+  </form>
+  {% endif %}
+</div>
+<h2>成交记录</h2>
+<table>
+  <tr><th>成交号</th><th>买家</th><th class="num">份数</th><th>时间(UTC)</th></tr>
+  {% for t in o.trades %}
+  <tr><td>{{ t.trade_id }}</td><td>{{ t.buyer_id }}</td>
+      <td class="num">{{ t.qty }}</td><td>{{ t.created_at }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">暂无成交</td></tr>{% endfor %}
+</table>
+<p><a href="{{ url_for('page_orders') }}">← 返回挂单列表</a></p>
+{% endblock %}

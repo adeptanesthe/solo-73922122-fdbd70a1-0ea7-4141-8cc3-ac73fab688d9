@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>按户核对：锁定 / 持有 / 可兑</h1>
+<p class="muted">
+  托管币 = (是票+否票总数) ÷ 2；每锁入 1 枚抵押币铸造 1 份是票和 1 份否票。
+  {% if market.winning_side %}市场已确认：{{ market.winning_side|yesno_zh }}胜，可兑 = 账户自由持有的胜票份数。
+  {% else %}市场未确认，可兑份数暂为 0。{% endif %}
+</p>
+<table>
+  <tr>
+    <th>账户</th><th class="num">自由抵押币</th><th class="num">托管币(锁定中)</th>
+    <th class="num">是票·自由</th><th class="num">是票·挂单锁定</th>
+    <th class="num">否票·自由</th><th class="num">否票·挂单锁定</th>
+    <th class="num">可兑份数</th>
+  </tr>
+  {% for a in accounts %}
+  <tr>
+    <td><a href="{{ url_for('page_account_detail', account_id=a.account_id) }}">{{ a.account_id }}</a></td>
+    <td class="num">{{ a.free_coins }}</td>
+    <td class="num">{{ a.locked_coins }}</td>
+    <td class="num">{{ a.yes_free }}</td><td class="num">{{ a.yes_locked }}</td>
+    <td class="num">{{ a.no_free }}</td><td class="num">{{ a.no_locked }}</td>
+    <td class="num"><strong>{{ a.redeemable_qty }}</strong></td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="muted">共 {{ accounts|length }} 户。</p>
+{% endblock %}

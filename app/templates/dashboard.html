@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>总览</h1>
+<div class="grid">
+  <div class="card">
+    <h2 style="margin-top:0">市场状态</h2>
+    <p>结果：
+      {% if market.winning_side %}
+        <strong>{{ market.winning_side|yesno_zh }}胜</strong>
+        <span class="muted">（{{ market.resolved_at }}，流水 #{{ market.resolved_seq }}）</span>
+      {% else %}<strong>未确认（可挂单、可报成交）</strong>{% endif %}
+    </p>
+    <p>未结挂单：<strong>{{ market.open_orders }}</strong> 笔</p>
+    <p>抵押托管币：<strong>{{ market.escrow_coins }}</strong> 枚</p>
+    <p>各户自由抵押币合计：<strong>{{ market.total_free_coins }}</strong> 枚</p>
+    <p>票份总量：是票 {{ market.total_yes }} / 否票 {{ market.total_no }}</p>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">账实核对</h2>
+    <p>总账不变量：
+      {% if invariants.ok %}<span class="badge-ok">通过 ✓</span>
+      {% else %}<span class="badge-bad">异常 ✗</span>{% endif %}
+    </p>
+    <p class="muted">托管币 = 是票总量 = 否票总量；锁定票 = 未结挂单余量。</p>
+    <table>
+      <tr><td>托管抵押币</td><td class="num">{{ invariants.escrow_coins }}</td></tr>
+      <tr><td>锁定票合计</td><td class="num">{{ invariants.locked_tickets }}</td></tr>
+      <tr><td>未结单余量</td><td class="num">{{ invariants.locked_in_open_orders }}</td></tr>
+      <tr><td>已兑回自由币</td><td class="num">{{ invariants.free_coins }}</td></tr>
+    </table>
+  </div>
+</div>
+
+<h2>操作区</h2>
+<div class="grid">
+  <div class="card">
+    <h2 style="margin-top:0">1. 开户 / 锁入抵押币</h2>
+    <form method="post" action="{{ url_for('api_create_account').replace('/api','/web') }}">
+      <label>账户号（留空自动生成）</label>
+      <input name="account_id" placeholder="例如 alice">
+      <button type="submit">开户</button>
+    </form>
+    <form method="post" action="{{ url_for('api_lock').replace('/api','/web') }}">
+      <label>锁入：账户号</label><input name="account_id" required>
+      <label>抵押币数量（每枚得 1 份是票 + 1 份否票）</label>
+      <input name="amount" type="number" min="1" value="100" required>
+      <button type="submit">锁入</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">2. 挂卖单 / 撤销余单</h2>
+    <form method="post" action="{{ url_for('api_place_order').replace('/api','/web') }}">
+      <label>卖家账户</label><input name="seller_id" required>
+      <label>票种</label>
+      <select name="side"><option value="yes">是票</option><option value="no">否票</option></select>
+      <label>份数（从自由持票中锁定）</label>
+      <input name="qty" type="number" min="1" value="10" required>
+      <button type="submit">挂卖单</button>
+    </form>
+    <form method="post" action="#" onsubmit="this.action='/web/orders/'+this.order_id.value+'/cancel'">
+      <label>按单号撤销余单（解锁未成交部分）</label>
+      <input name="order_id" type="number" min="1" required>
+      <button class="gray" type="submit">撤单</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">3. 按单号报成交（允许部分）</h2>
+    <form method="post" action="{{ url_for('api_report_trade').replace('/api','/web') }}">
+      <label>单号</label><input name="order_id" type="number" min="1" required>
+      <label>买家账户</label><input name="buyer_id" required>
+      <label>本次成交份数</label>
+      <input name="qty" type="number" min="1" value="1" required>
+      <button type="submit">报成交</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">4. 确认市场结果（只能一次）</h2>
+    <form method="post" action="{{ url_for('api_resolve').replace('/api','/web') }}">
+      <label>胜出票种</label>
+      <select name="winning_side">
+        <option value="yes">是票胜</option><option value="no">否票胜</option>
+      </select>
+      <button class="red" type="submit">确认结果（余单随即失效）</button>
+    </form>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <h2 style="margin-top:0">5. 兑付（请求号幂等）</h2>
+    <form method="post" action="{{ url_for('api_redeem').replace('/api','/web') }}">
+      <label>账户</label><input name="account_id" required>
+      <label>兑付请求号（同号同内容重送返回原回执）</label>
+      <input name="request_no" placeholder="例如 R-2026-0001" required>
+      <label>票种</label>
+      <select name="side"><option value="yes">是票</option><option value="no">否票</option></select>
+      <label>销毁份数（每份胜票兑 1 枚抵押币）</label>
+      <input name="qty" type="number" min="1" value="1" required>
+      <button type="submit">兑付</button>
+    </form>
+  </div>
+</div>
+
+<h2>最近账户（前 20 户，<a href="{{ url_for('page_accounts') }}">全部账户</a>）</h2>
+<table>
+  <tr><th>账户</th><th class="num">自由抵押币</th><th class="num">托管币</th>
+      <th class="num">是票(自由/锁定)</th><th class="num">否票(自由/锁定)</th><th class="num">可兑份数</th></tr>
+  {% for a in accounts %}
+  <tr>
+    <td><a href="{{ url_for('page_account_detail', account_id=a.account_id) }}">{{ a.account_id }}</a></td>
+    <td class="num">{{ a.free_coins }}</td>
+    <td class="num">{{ a.locked_coins }}</td>
+    <td class="num">{{ a.yes_free }} / {{ a.yes_locked }}</td>
+    <td class="num">{{ a.no_free }} / {{ a.no_locked }}</td>
+    <td class="num">{{ a.redeemable_qty }}</td>
+  </tr>
+  {% else %}<tr><td colspan="6" class="muted">暂无账户</td></tr>{% endfor %}
+</table>
+{% endblock %}

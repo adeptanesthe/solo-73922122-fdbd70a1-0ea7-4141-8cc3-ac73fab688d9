@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>入账流水（按入账先后）</h1>
+<p class="muted">所有写操作在此留痕，seq 即入账次序；确认结果与报成交按此顺序生效。</p>
+<table>
+  <tr><th>#</th><th>类型</th><th>内容</th><th>时间(UTC)</th></tr>
+  {% for e in data.rows %}
+  <tr>
+    <td>{{ e.seq }}</td><td>{{ e.kind }}</td>
+    <td><code style="font-size:12px">{{ e.payload_json }}</code></td>
+    <td>{{ e.created_at }}</td>
+  </tr>
+  {% endfor %}
+</table>
+<div class="pager">
+  <span class="muted">共 {{ data.total }} 条，第 {{ data.page }} / {{ data.pages }} 页</span>
+  {% if data.page > 1 %}<a href="?page={{ data.page-1 }}">上一页</a>{% endif %}
+  {% if data.page < data.pages %}<a href="?page={{ data.page+1 }}">下一页</a>{% endif %}
+</div>
+{% endblock %}

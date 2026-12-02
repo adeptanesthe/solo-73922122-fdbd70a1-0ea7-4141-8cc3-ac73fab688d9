@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>成交记录</h1>
+<table>
+  <tr><th>成交号</th><th>单号</th><th>卖家</th><th>买家</th>
+      <th>票种</th><th class="num">份数</th><th>时间(UTC)</th></tr>
+  {% for t in data.rows %}
+  <tr>
+    <td>{{ t.trade_id }}</td>
+    <td><a href="{{ url_for('page_order_detail', order_id=t.order_id) }}">{{ t.order_id }}</a></td>
+    <td>{{ t.seller_id }}</td><td>{{ t.buyer_id }}</td>
+    <td>{{ t.side|yesno_zh }}</td><td class="num">{{ t.qty }}</td>
+    <td>{{ t.created_at }}</td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="muted">暂无成交</td></tr>{% endfor %}
+</table>
+<div class="pager">
+  <span class="muted">共 {{ data.total }} 笔，第 {{ data.page }} / {{ data.pages }} 页</span>
+  {% if data.page > 1 %}<a href="?page={{ data.page-1 }}">上一页</a>{% endif %}
+  {% if data.page < data.pages %}<a href="?page={{ data.page+1 }}">下一页</a>{% endif %}
+</div>
+{% endblock %}

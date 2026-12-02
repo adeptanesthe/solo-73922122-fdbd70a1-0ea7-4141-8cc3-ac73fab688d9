@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>账户 {{ a.account_id }}</h1>
+<div class="grid">
+  <div class="card">
+    <h2 style="margin-top:0">抵押币</h2>
+    <table>
+      <tr><td>自由（可再动用/已兑回）</td><td class="num">{{ a.free_coins }}</td></tr>
+      <tr><td>托管中（按票份对应）</td><td class="num">{{ a.locked_coins }}</td></tr>
+      <tr><td>当前可兑份数</td><td class="num"><strong>{{ a.redeemable_qty }}</strong></td></tr>
+    </table>
+    <p class="muted">
+      {% if a.winning_side %}市场结果：{{ a.winning_side|yesno_zh }}胜
+      {% else %}市场尚未确认结果{% endif %}
+    </p>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">票仓</h2>
+    <table>
+      <tr><th>票种</th><th class="num">自由持有</th><th class="num">挂单锁定</th><th class="num">合计</th></tr>
+      {% for side in ['yes','no'] %}
+      <tr>
+        <td>{{ side|yesno_zh }}</td>
+        <td class="num">{{ a.tickets[side].free }}</td>
+        <td class="num">{{ a.tickets[side].locked }}</td>
+        <td class="num">{{ a.tickets[side].total }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+
+<h2>兑付回执</h2>
+<table>
+  <tr><th>回执号</th><th>请求号</th><th>票种</th><th class="num">销毁份数</th>
+      <th class="num">兑回抵押币</th><th>入账流水</th><th>时间(UTC)</th></tr>
+  {% for r in a.redemptions %}
+  <tr>
+    <td>{{ r.redemption_id }}</td><td>{{ r.request_no }}</td>
+    <td>{{ r.winning_side|yesno_zh }}</td>
+    <td class="num">{{ r.qty }}</td><td class="num">{{ r.coins_paid }}</td>
+    <td class="num">#{{ r.event_seq }}</td><td>{{ r.created_at }}</td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="muted">暂无兑付记录</td></tr>{% endfor %}
+</table>
+<p><a href="{{ url_for('page_accounts') }}">← 返回账户列表</a></p>
+{% endblock %}

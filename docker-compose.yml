@@ -1,0 +1,23 @@
+services:
+  prediction-market:
+    build: .
+    image: prediction-market-drill:latest
+    container_name: prediction-market-drill
+    ports:
+      - "8000:8000"
+    environment:
+      PM_DB_PATH: /data/prediction.db
+      PM_AUTO_SEED: "1"            # 首次启动自动生成 1 万笔未结挂单；置 0 可关闭
+      PM_SEED_ACCOUNTS: "100"
+      PM_SEED_ORDERS_PER_SIDE: "50"
+    volumes:
+      - pm-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health').status==200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pm-data:

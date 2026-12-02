@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>离线预测市场演练</title>
+<style>
+  :root { --line:#d9dde3; --bg:#f6f7f9; --ok:#1a7f37; --err:#c0392b; --blue:#0b5fff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background:var(--bg); color:#1f2328; }
+  header { background:#1f2933; color:#fff; padding:12px 24px; display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+  header a { color:#cdd6e0; text-decoration:none; font-size:14px; }
+  header a:hover { color:#fff; }
+  header .brand { font-weight:700; color:#fff; font-size:16px; }
+  main { max-width:1180px; margin:22px auto; padding:0 20px; }
+  h1 { font-size:20px; } h2 { font-size:16px; margin-top:26px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px; }
+  table { border-collapse:collapse; width:100%; background:#fff; font-size:13.5px; }
+  th, td { border:1px solid var(--line); padding:7px 9px; text-align:left; white-space:nowrap; }
+  th { background:#eef1f4; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  form.inline { display:inline; }
+  label { display:block; font-size:12.5px; color:#57606a; margin:8px 0 3px; }
+  input, select { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:6px; font-size:14px; }
+  button { background:var(--blue); color:#fff; border:0; border-radius:6px; padding:8px 14px; font-size:14px; cursor:pointer; margin-top:10px; }
+  button.gray { background:#57606a; } button.red { background:var(--err); }
+  .flash { padding:10px 14px; border-radius:8px; margin-bottom:14px; font-size:14px; }
+  .flash.ok { background:#e6f4ea; color:var(--ok); border:1px solid #b7dfc1; }
+  .flash.error { background:#fdecea; color:var(--err); border:1px solid #f5c6c0; }
+  .pill { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; }
+  .pill.open { background:#e8f0fe; color:#174ea6; }
+  .pill.filled { background:#e6f4ea; color:var(--ok); }
+  .pill.cancelled, .pill.invalidated { background:#f0f1f3; color:#6a737d; }
+  .muted { color:#6a737d; font-size:12.5px; }
+  a { color:var(--blue); }
+  .pager { margin:14px 0; display:flex; gap:10px; align-items:center; }
+  pre { background:#0f172a; color:#e2e8f0; padding:12px; border-radius:8px; overflow:auto; font-size:12.5px; }
+  .badge-ok { color:var(--ok); font-weight:700; } .badge-bad { color:var(--err); font-weight:700; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">预测市场演练（离线 · SQLite）</span>
+  <a href="{{ url_for('page_dashboard') }}">总览</a>
+  <a href="{{ url_for('page_accounts') }}">账户核对</a>
+  <a href="{{ url_for('page_orders') }}">挂单</a>
+  <a href="{{ url_for('page_trades') }}">成交</a>
+  <a href="{{ url_for('page_events') }}">入账流水</a>
+</header>
+<main>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <div class="flash {{ category }}">{{ message }}</div>
+    {% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

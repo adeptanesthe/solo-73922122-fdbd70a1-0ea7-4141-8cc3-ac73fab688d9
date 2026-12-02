@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>卖单（挂单锁票）</h1>
+<div class="pager">
+  <a href="{{ url_for('page_orders') }}">全部</a>
+  <a href="{{ url_for('page_orders', status='open') }}">未结</a>
+  <a href="{{ url_for('page_orders', status='cancelled') }}">已撤</a>
+  <a href="{{ url_for('page_orders', status='filled') }}">全成</a>
+  <a href="{{ url_for('page_orders', status='invalidated') }}">结果后失效</a>
+</div>
+<table>
+  <tr>
+    <th>单号</th><th>卖家</th><th>票种</th>
+    <th class="num">挂出</th><th class="num">已成交</th><th class="num">已撤/失效</th>
+    <th class="num">余量</th><th>状态</th><th>时间(UTC)</th><th></th>
+  </tr>
+  {% for o in data.rows %}
+  <tr>
+    <td><a href="{{ url_for('page_order_detail', order_id=o.order_id) }}">{{ o.order_id }}</a></td>
+    <td>{{ o.seller_id }}</td><td>{{ o.side|yesno_zh }}</td>
+    <td class="num">{{ o.qty_total }}</td><td class="num">{{ o.qty_filled }}</td>
+    <td class="num">{{ o.qty_cancelled }}</td>
+    <td class="num">{{ o.qty_total - o.qty_filled - o.qty_cancelled }}</td>
+    <td><span class="pill {{ o.status }}">{{ o.status|yesno_zh }}</span></td>
+    <td>{{ o.created_at }}</td>
+    <td>
+      {% if o.status == 'open' %}
+      <form class="inline" method="post"
+            action="/web/orders/{{ o.order_id }}/cancel">
+        <button class="gray" type="submit">撤余单</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% else %}<tr><td colspan="10" class="muted">没有挂单</td></tr>{% endfor %}
+</table>
+<div class="pager">
+  <span class="muted">共 {{ data.total }} 笔，第 {{ data.page }} / {{ data.pages }} 页</span>
+  {% if data.page > 1 %}<a href="?status={{ status }}&page={{ data.page-1 }}">上一页</a>{% endif %}
+  {% if data.page < data.pages %}<a href="?status={{ status }}&page={{ data.page+1 }}">下一页</a>{% endif %}
+</div>
+{% endblock %}
