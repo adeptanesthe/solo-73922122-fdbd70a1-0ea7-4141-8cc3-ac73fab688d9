@@ -79,10 +79,62 @@ def main() -> int:
           json.dumps(order["data"], ensure_ascii=False))
     _, acct = call("GET", f"/api/accounts/{seller}")
     check("卖家是票无负仓：95 份已转出，剩余 5 份仍锁定",
-          acct["data"]["tickets"]["yes"] == {"free": 0, "locked": 5, "total": 5},
+          acct["data"]["tickets"]["yes"] == {"free": 0, "locked": 5,
+                                             "offer_locked": 0, "total": 5},
           json.dumps(acct["data"]["tickets"]["yes"]))
 
-    print("[3] 并发确认结果：10 个请求只有 1 个生效")
+    print("[3] 合并退币邀约并发：同一邀约只能成交一次、发单不会超锁（定局前）")
+    maker = f"{PREFIX}_maker"
+    taker = f"{PREFIX}_taker"
+    call("POST", "/api/accounts", {"account_id": maker})
+    call("POST", "/api/accounts", {"account_id": taker})
+    call("POST", "/api/lock", {"account_id": maker, "amount": 10})
+    call("POST", "/api/lock", {"account_id": taker, "amount": 10})
+    _, body = call("POST", "/api/merge-offers",
+                   {"offerer_id": maker, "invitee_id": taker,
+                    "offerer_side": "yes", "pair_count": 4, "offerer_coins": 1})
+    offer_id = body["data"]["offer_id"]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results5 = list(pool.map(
+            lambda _: call("POST", f"/api/merge-offers/{offer_id}/accept",
+                           {"invitee_id": taker}),
+            range(8)))
+    codes5 = sorted(r[0] for r in results5)
+    check("8 个并发接单：恰好 1 个 200，其余 409（同一邀约只成交一次）",
+          codes5.count(200) == 1 and codes5.count(409) == 7, str(codes5))
+    _, offer = call("GET", f"/api/merge-offers/{offer_id}")
+    check("邀约状态为已成交且恰留一张退币回执",
+          offer["data"]["status"] == "filled"
+          and offer["data"]["receipt"] is not None
+          and offer["data"]["receipt"]["pair_count"] == 4)
+    _, m = call("GET", f"/api/accounts/{maker}")
+    _, t = call("GET", f"/api/accounts/{taker}")
+    check("成对销毁各 4 份、按约各得 1/3 枚，锁票不重复释放",
+          m["data"]["tickets"]["yes"]["total"] == 6
+          and t["data"]["tickets"]["no"]["total"] == 6
+          and m["data"]["free_coins"] == 1 and t["data"]["free_coins"] == 3,
+          json.dumps({"maker": m["data"], "taker": t["data"]}, ensure_ascii=False))
+    # maker 剩余 6 份自由是票：8 个各锁 3 份的并发邀约，最多 2 个成功
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results6 = list(pool.map(
+            lambda _: call("POST", "/api/merge-offers",
+                           {"offerer_id": maker, "invitee_id": taker,
+                            "offerer_side": "yes", "pair_count": 3,
+                            "offerer_coins": 0}),
+            range(8)))
+    codes6 = sorted(r[0] for r in results6)
+    check("8 个并发发单（各锁 3 份，自由仅 6）：恰好 2 个成功、6 个被拒，无超锁",
+          codes6.count(200) == 2 and codes6.count(400) == 6, str(codes6))
+    _, m = call("GET", f"/api/accounts/{maker}")
+    check("发单后自由是票归零、邀约锁定恰为 6",
+          m["data"]["tickets"]["yes"]["free"] == 0
+          and m["data"]["tickets"]["yes"]["offer_locked"] == 6,
+          json.dumps(m["data"]["tickets"]["yes"]))
+    _, health = call("GET", "/api/health")
+    check("并发邀约后总账不变量仍成立",
+          health["data"]["ok"] is True, json.dumps(health["data"]))
+
+    print("[4] 并发确认结果：10 个请求只有 1 个生效")
     with ThreadPoolExecutor(max_workers=10) as pool:
         results3 = list(pool.map(
             lambda _: call("POST", "/api/resolve", {"winning_side": "yes"}),
@@ -90,8 +142,13 @@ def main() -> int:
     codes3 = sorted(r[0] for r in results3)
     check("恰好 1 个 200、9 个 409",
           codes3.count(200) == 1 and codes3.count(409) == 9, str(codes3))
+    _, m = call("GET", f"/api/accounts/{maker}")
+    check("定局先入账：待接邀约锁票批量归还（邀约锁定归零、自由是票恢复 6）",
+          m["data"]["tickets"]["yes"]["offer_locked"] == 0
+          and m["data"]["tickets"]["yes"]["free"] == 6,
+          json.dumps(m["data"]["tickets"]["yes"]))
 
-    print("[4] 并发兑付同一请求号：只能出账一次")
+    print("[5] 并发兑付同一请求号：只能出账一次")
     target = buyers[0]
     with ThreadPoolExecutor(max_workers=8) as pool:
         results4 = list(pool.map(

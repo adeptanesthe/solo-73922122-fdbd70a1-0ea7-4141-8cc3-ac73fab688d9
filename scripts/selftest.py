@@ -12,6 +12,8 @@
   4. 胜票销毁兑付 1:1，败票兑零，超额兑付不改账
   5. 同号同内容重送返回原回执；改内容拒收
   6. 合成场景一万笔未结挂单存在；总账不变量恒成立
+  7. 合并退币邀约：发单锁票后不能再挂卖单；撤单解锁；票不够邀约仍待接；
+     接单成对销毁、按约分币、一邀约一回执；定局先入账则邀约作废、锁票归还
 """
 from __future__ import annotations
 
@@ -141,6 +143,114 @@ def main() -> int:
                    {"seller_id": alice, "side": "no", "qty": 40})
     order3 = body["data"]["order_id"]
 
+    print("[5b] 合并退币邀约：发单锁票、锁票不能再挂卖单、撤回解锁")
+    dave, erin = f"{PREFIX}_dave", f"{PREFIX}_erin"
+    call("POST", "/api/accounts", {"account_id": dave})
+    call("POST", "/api/accounts", {"account_id": erin})
+    call("POST", "/api/lock", {"account_id": dave, "amount": 20})
+    call("POST", "/api/lock", {"account_id": erin, "amount": 20})
+    # dave 发邀约：5 对，dave 出是票、erin 交否票；dave 分 2 枚、erin 分 3 枚
+    _, body = call("POST", "/api/merge-offers",
+                   {"offerer_id": dave, "invitee_id": erin,
+                    "offerer_side": "yes", "pair_count": 5, "offerer_coins": 2})
+    offer1 = body["data"]["offer_id"]
+    check("发邀约返回待接状态且分币合计=对数",
+          body["data"]["status"] == "open"
+          and body["data"]["invitee_coins"] == 3)
+    _, dave_acct = call("GET", f"/api/accounts/{dave}")
+    check("发单后本方 5 份是票转入邀约锁定、自由是票余 15",
+          dave_acct["data"]["tickets"]["yes"]["offer_locked"] == 5
+          and dave_acct["data"]["tickets"]["yes"]["free"] == 15)
+    call("POST", "/api/orders",
+         {"seller_id": dave, "side": "yes", "qty": 16}, expect=(400,))
+    check("邀约锁住的票不能再挂卖单（自由仅 15，挂 16 被拒收）", True)
+    _, body = call("POST", "/api/orders",
+                   {"seller_id": dave, "side": "yes", "qty": 15})
+    check("未锁的 15 份自由票仍可正常挂卖单", True)
+    call("POST", f"/api/orders/{body['data']['order_id']}/cancel")
+    # 分币数非负且合计=对数的校验
+    call("POST", "/api/merge-offers",
+         {"offerer_id": dave, "invitee_id": erin, "offerer_side": "yes",
+          "pair_count": 5, "offerer_coins": 6}, expect=(400,))
+    check("本方分币超过对数被拒收", True)
+    # 发单人撤回并解锁
+    _, body = call("POST", f"/api/merge-offers/{offer1}/cancel",
+                   {"requester_id": dave})
+    check("撤回返回解锁 5 份", body["data"]["unlocked_qty"] == 5)
+    _, dave_acct = call("GET", f"/api/accounts/{dave}")
+    check("撤回后邀约锁定归零、自由是票恢复 20",
+          dave_acct["data"]["tickets"]["yes"]["offer_locked"] == 0
+          and dave_acct["data"]["tickets"]["yes"]["free"] == 20)
+    call("POST", f"/api/merge-offers/{offer1}/accept",
+         {"invitee_id": erin}, expect=(409,))
+    check("已撤回邀约不能再接单", True)
+
+    print("[5c] 合并退币：票不够仍待接、接单成对销毁按约分币、一回执一成交")
+    _, body = call("POST", "/api/merge-offers",
+                   {"offerer_id": dave, "invitee_id": erin,
+                    "offerer_side": "yes", "pair_count": 8, "offerer_coins": 3})
+    offer2 = body["data"]["offer_id"]
+    # erin 的否票自由 20 份：挂卖单锁住 15 份后只剩 5 < 8
+    _, body = call("POST", "/api/orders",
+                   {"seller_id": erin, "side": "no", "qty": 15})
+    lock_order = body["data"]["order_id"]
+    call("POST", f"/api/merge-offers/{offer2}/accept",
+         {"invitee_id": erin}, expect=(400,))
+    check("受邀户票不够：接单被拒收，邀约仍待接、账面不变", True)
+    _, offer = call("GET", f"/api/merge-offers/{offer2}")
+    check("邀约状态仍为待接", offer["data"]["effective_status"] == "open")
+    _, erin_acct = call("GET", f"/api/accounts/{erin}")
+    check("票不够时双方余额与票仓不变（erin 自由币 0、否票自由 5）",
+          erin_acct["data"]["free_coins"] == 0
+          and erin_acct["data"]["tickets"]["no"]["free"] == 5)
+    # 非受邀户不能接单
+    call("POST", f"/api/merge-offers/{offer2}/accept",
+         {"invitee_id": dave}, expect=(403,))
+    call("POST", f"/api/merge-offers/{offer2}/cancel",
+         {"requester_id": erin}, expect=(403,))
+    check("非受邀户接单、非发单人撤单均被拒收", True)
+    call("POST", f"/api/orders/{lock_order}/cancel")
+    # 正式接单：8 对销毁，dave 得 3 枚、erin 得 5 枚
+    _, body = call("POST", f"/api/merge-offers/{offer2}/accept",
+                   {"invitee_id": erin})
+    check("接单成交并生成退币回执，分币 3 + 5 = 8",
+          body["data"]["status"] == "filled"
+          and body["data"]["receipt_id"] > 0
+          and body["data"]["offerer_coins"] == 3
+          and body["data"]["invitee_coins"] == 5)
+    call("POST", f"/api/merge-offers/{offer2}/accept",
+         {"invitee_id": erin}, expect=(409,))
+    check("同一邀约只成交一次，重复接单被拒收", True)
+    _, dave_acct = call("GET", f"/api/accounts/{dave}")
+    _, erin_acct = call("GET", f"/api/accounts/{erin}")
+    check("dave：8 份是票销毁（自由 12、邀约锁 0），自由币 +3",
+          dave_acct["data"]["tickets"]["yes"]["free"] == 12
+          and dave_acct["data"]["tickets"]["yes"]["offer_locked"] == 0
+          and dave_acct["data"]["free_coins"] == 3)
+    check("erin：8 份否票销毁（自由 12），自由币 +5",
+          erin_acct["data"]["tickets"]["no"]["free"] == 12
+          and erin_acct["data"]["free_coins"] == 5)
+    check("两户页面均能看到同一张退币回执",
+          len(dave_acct["data"]["merge_receipts"]) == 1
+          and len(erin_acct["data"]["merge_receipts"]) == 1
+          and dave_acct["data"]["merge_receipts"][0]["receipt_id"]
+          == erin_acct["data"]["merge_receipts"][0]["receipt_id"])
+    _, health = call("GET", "/api/health")
+    check("合并退币后总账不变量仍成立",
+          health["data"]["ok"] is True, json.dumps(health["data"]))
+
+    print("[5d] 定局先入账：待接邀约当即作废、锁票归还、胜票立即可兑")
+    _, body = call("POST", "/api/merge-offers",
+                   {"offerer_id": dave, "invitee_id": erin,
+                    "offerer_side": "yes", "pair_count": 4, "offerer_coins": 4})
+    offer3 = body["data"]["offer_id"]
+    _, dave_acct = call("GET", f"/api/accounts/{dave}")
+    check("第二张邀约锁票 4 份（自由是票 8）",
+          dave_acct["data"]["tickets"]["yes"]["offer_locked"] == 4
+          and dave_acct["data"]["tickets"]["yes"]["free"] == 8)
+    _, receipts_before = call("GET", "/api/merge-receipts?page_size=1")
+    receipt_total_before = receipts_before["data"]["total"]
+
     print("[6] 确认市场结果（是票胜）")
     _, body = call("POST", "/api/resolve", {"winning_side": "yes"})
     invalidated = body["data"]["invalidated_orders"]
@@ -165,6 +275,35 @@ def main() -> int:
     check("已成的票仍归买家（bob 仍是 62 份是票，不受结果影响）",
           bob_acct["data"]["tickets"]["yes"]["free"] == 62)
     check("市场状态展示是票胜", bob_acct["data"]["winning_side"] == "yes")
+
+    _, offer = call("GET", f"/api/merge-offers/{offer3}")
+    check("定局先入账：待接邀约有效状态变为定局作废（物理行保留可查）",
+          offer["data"]["effective_status"] == "void"
+          and offer["data"]["status"] == "open")
+    call("POST", f"/api/merge-offers/{offer3}/accept",
+         {"invitee_id": erin}, expect=(409,))
+    check("定局后接单被拒收，不产生新回执", True)
+    _, dave_acct = call("GET", f"/api/accounts/{dave}")
+    check("作废邀约的 4 份锁票归还发单人自由仓（自由是票 12、邀约锁 0），胜票立即可兑",
+          dave_acct["data"]["tickets"]["yes"]["free"] == 12
+          and dave_acct["data"]["tickets"]["yes"]["offer_locked"] == 0
+          and dave_acct["data"]["redeemable_qty"] == 12)
+    _, body = call("POST", f"/api/merge-offers/{offer3}/cancel",
+                   {"requester_id": dave})
+    check("定局后撤回只置作废状态、不再改动票仓",
+          body["data"]["status"] == "withdrawn"
+          and body["data"]["unlocked_qty"] == 0)
+    _, receipts_after = call("GET", "/api/merge-receipts?page_size=1")
+    check("作废邀约未生成退币回执（回执总数不增）",
+          receipts_after["data"]["total"] == receipt_total_before)
+    # 发单人立即兑付归还回来的胜票
+    call("POST", "/api/redeem",
+         {"account_id": dave, "request_no": f"{PREFIX}-RD",
+          "side": "yes", "qty": 12})
+    _, dave_acct = call("GET", f"/api/accounts/{dave}")
+    check("归还的胜票立即可兑：12 份兑付成 12 枚抵押币",
+          dave_acct["data"]["tickets"]["yes"]["free"] == 0
+          and dave_acct["data"]["free_coins"] == 15)  # 3 合并退币 + 12 兑付
 
     print("[7] 兑付：胜票 1:1，败票兑零，超额拒收不改账")
     req_no = f"{PREFIX}-R1"
@@ -236,8 +375,14 @@ def main() -> int:
           total_coins == health["data"]["total_locked_ever"]
           and health["data"]["conserved"] is True,
           json.dumps(health["data"]))
-    check("健康检查 ok（锁定票=未结单余量且守恒成立）",
+    check("健康检查 ok（锁定票=未结单余量+待接邀约锁票且守恒成立）",
           health["data"]["ok"] is True, json.dumps(health["data"]))
+    check("合并退币已计入总账：已退币 > 0，托管币 = 累计锁入 − 兑付 − 退币",
+          health["data"]["merged_total"] >= 8
+          and health["data"]["escrow_coins"]
+          == health["data"]["total_locked_ever"]
+          - health["data"]["redeemed_total"] - health["data"]["merged_total"],
+          json.dumps(health["data"]))
     check("兑付后没有任何锁定票、没有未结挂单",
           health["data"]["locked_tickets"] == 0
           and health["data"]["locked_in_open_orders"] == 0)

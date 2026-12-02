@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>合并退币邀约 #{{ o.offer_id }}</h1>
+<div class="grid">
+  <div class="card">
+    <h2 style="margin-top:0">邀约内容</h2>
+    <table>
+      <tr><td>状态</td>
+        <td><span class="pill {{ o.effective_status }}">{{ o.effective_status|offer_status_zh }}</span></td></tr>
+      <tr><td>发单人</td>
+        <td><a href="{{ url_for('page_account_detail', account_id=o.offerer_id) }}">{{ o.offerer_id }}</a></td></tr>
+      <tr><td>受邀户</td>
+        <td><a href="{{ url_for('page_account_detail', account_id=o.invitee_id) }}">{{ o.invitee_id }}</a></td></tr>
+      <tr><td>发单人票种</td><td>{{ o.offerer_side|yesno_zh }}</td></tr>
+      <tr><td>受邀户需交</td><td>{{ o.invitee_side|yesno_zh }}（自由票，数量 = 对数）</td></tr>
+      <tr><td>对数</td><td class="num">{{ o.pair_count }}（销毁 {{ o.pair_count }} 份各侧票，退 {{ o.pair_count }} 枚）</td></tr>
+      <tr><td>发单人分得</td><td class="num">{{ o.offerer_coins }} 枚</td></tr>
+      <tr><td>受邀户分得</td><td class="num">{{ o.invitee_coins }} 枚</td></tr>
+      <tr><td>创建时间(UTC)</td><td>{{ o.created_at }}</td></tr>
+      <tr><td>成交时间(UTC)</td><td>{{ o.filled_at or '—' }}</td></tr>
+    </table>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">操作</h2>
+    {% if o.effective_status == 'open' %}
+      <form method="post" action="/web/merge-offers/{{ o.offer_id }}/accept">
+        <label>受邀户接单（须持有 {{ o.pair_count }} 份自由{{ o.invitee_side|yesno_zh }}；票不够则邀约仍待接、账面不变）</label>
+        <input name="invitee_id" value="{{ o.invitee_id }}" required>
+        <button type="submit">接单并合并退币</button>
+      </form>
+      <form method="post" action="/web/merge-offers/{{ o.offer_id }}/cancel">
+        <label>发单人撤回（解锁本方锁票）</label>
+        <input name="requester_id" value="{{ o.offerer_id }}" required>
+        <button class="gray" type="submit">撤回邀约</button>
+      </form>
+    {% else %}
+      <p class="muted">该邀约已非待接状态，不能再接单或撤回。</p>
+    {% endif %}
+    {% if o.receipt %}
+    <h2>退币回执</h2>
+    <table>
+      <tr><td>回执号</td><td class="num">{{ o.receipt.receipt_id }}</td></tr>
+      <tr><td>入账流水</td><td class="num">#{{ o.receipt.event_seq }}</td></tr>
+      <tr><td>发单人到账</td><td class="num">{{ o.receipt.offerer_coins }} 枚</td></tr>
+      <tr><td>受邀户到账</td><td class="num">{{ o.receipt.invitee_coins }} 枚</td></tr>
+      <tr><td>时间(UTC)</td><td>{{ o.receipt.created_at }}</td></tr>
+    </table>
+    {% endif %}
+  </div>
+</div>
+<p><a href="{{ url_for('page_merge_offers') }}">← 返回邀约列表</a></p>
+{% endblock %}

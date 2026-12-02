@@ -15,6 +15,10 @@ from .errors import ServiceError
 SIDES = ("yes", "no")
 
 
+def _opposite(side: str) -> str:
+    return "no" if side == "yes" else "yes"
+
+
 # ---------- 内部工具 ----------
 
 def _log_event(conn: sqlite3.Connection, kind: str, payload: dict) -> int:
@@ -249,6 +253,18 @@ def resolve_market(conn: sqlite3.Connection, winning_side: str) -> dict:
         "SELECT COUNT(*) AS c FROM sell_orders WHERE status = 'open'"
     ).fetchone()["c"]
 
+    # 合并退币邀约的锁票一并归还（一条集合式 UPDATE，不逐张读取或改写邀约：
+    # 即使有一万张待接邀约，定局也与邀约数量无关）。邀约行保持 open，
+    # 由市场状态惰性判废，接单入口会拒收，胜票回到自由仓立即可兑。
+    conn.execute(
+        """
+        UPDATE tickets
+           SET offer_locked_qty = 0,
+               free_qty = free_qty + offer_locked_qty
+         WHERE offer_locked_qty > 0
+        """
+    )
+
     # 余单失效：锁定票全部解锁回原卖家（胜票之后可兑付，败票归零）。
     conn.execute(
         """
@@ -287,6 +303,211 @@ def resolve_market(conn: sqlite3.Connection, winning_side: str) -> dict:
     )
     return {"winning_side": winning_side,
             "invalidated_orders": invalidated, "event_seq": seq}
+
+
+# ---------- 合并退币邀约 ----------
+
+def create_merge_offer(
+    conn: sqlite3.Connection, offerer_id: str, invitee_id: str,
+    offerer_side: str, pair_count: int, offerer_coins: int,
+) -> dict:
+    """发邀约：锁住本方 pair_count 份自由票；退币分配需两户合计 = 对数。"""
+    if offerer_side not in SIDES:
+        raise ServiceError("票种只能是 yes 或 no")
+    pair_count = _parse_int(pair_count, "对数", minimum=1)
+    offerer_coins = _parse_int(offerer_coins, "本方分币数", minimum=0)
+    invitee_coins = pair_count - offerer_coins
+    if invitee_coins < 0:
+        raise ServiceError("两户分币数均为非负整数，且合计必须等于对数")
+    _ensure_account(conn, offerer_id)
+    _ensure_account(conn, invitee_id)
+    if offerer_id == invitee_id:
+        raise ServiceError("受邀户不能与发单人为同一账户")
+    _assert_market_open(conn)
+
+    # 只锁自由票：挂卖单锁住的票不能进邀约；锁后这些票也不能再挂卖单。
+    cur = conn.execute(
+        """
+        UPDATE tickets
+           SET free_qty = free_qty - ?, offer_locked_qty = offer_locked_qty + ?
+         WHERE account_id = ? AND side = ? AND free_qty >= ?
+        """,
+        (pair_count, pair_count, offerer_id, offerer_side, pair_count),
+    )
+    if cur.rowcount == 0:
+        raise ServiceError("可邀约的自由票份不足，邀约被拒收")
+
+    cur = conn.execute(
+        """
+        INSERT INTO merge_offers
+            (offerer_id, invitee_id, offerer_side, pair_count,
+             offerer_coins, invitee_coins)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (offerer_id, invitee_id, offerer_side, pair_count,
+         offerer_coins, invitee_coins),
+    )
+    offer_id = int(cur.lastrowid)
+    seq = _log_event(
+        conn, "merge_offer_created",
+        {"offer_id": offer_id, "offerer_id": offerer_id,
+         "invitee_id": invitee_id, "offerer_side": offerer_side,
+         "pair_count": pair_count, "offerer_coins": offerer_coins,
+         "invitee_coins": invitee_coins},
+    )
+    return {"offer_id": offer_id, "offerer_id": offerer_id,
+            "invitee_id": invitee_id, "offerer_side": offerer_side,
+            "pair_count": pair_count, "offerer_coins": offerer_coins,
+            "invitee_coins": invitee_coins, "status": "open",
+            "event_seq": seq}
+
+
+def cancel_merge_offer(conn: sqlite3.Connection, offer_id: int,
+                       requester_id: str) -> dict:
+    """发单人撤回邀约并解锁。定局后撤回只置作废，不再有锁票可解。"""
+    offer_id = _parse_int(offer_id, "邀约号")
+    offer = conn.execute(
+        "SELECT * FROM merge_offers WHERE offer_id = ?", (offer_id,)
+    ).fetchone()
+    if offer is None:
+        raise ServiceError(f"邀约不存在: {offer_id}", 404)
+    if offer["offerer_id"] != requester_id:
+        raise ServiceError("只有发单人可以撤回自己的邀约", 403)
+    if offer["status"] != "open":
+        raise ServiceError("仅待接邀约可以撤回", 409)
+
+    market = _market_row(conn)
+    if market["winning_side"] is not None:
+        # 定局先入账：邀约当即作废；锁票已在定局事务里批量归还，此处只置状态。
+        conn.execute(
+            "UPDATE merge_offers SET status = 'withdrawn' WHERE offer_id = ?",
+            (offer_id,),
+        )
+        seq = _log_event(
+            conn, "merge_offer_voided",
+            {"offer_id": offer_id, "reason": "market_resolved",
+             "unlocked_qty": 0},
+        )
+        return {"offer_id": offer_id, "status": "withdrawn",
+                "unlocked_qty": 0, "event_seq": seq}
+
+    # 邀约锁票归还到自由仓（条件 UPDATE 保证不会出现负锁仓）。
+    cur = conn.execute(
+        """
+        UPDATE tickets
+           SET free_qty = free_qty + ?,
+               offer_locked_qty = offer_locked_qty - ?
+         WHERE account_id = ? AND side = ? AND offer_locked_qty >= ?
+        """,
+        (offer["pair_count"], offer["pair_count"], offer["offerer_id"],
+         offer["offerer_side"], offer["pair_count"]),
+    )
+    if cur.rowcount == 0:
+        raise ServiceError("邀约锁票账实不符，撤回整体回滚")
+    conn.execute(
+        "UPDATE merge_offers SET status = 'withdrawn' WHERE offer_id = ?",
+        (offer_id,),
+    )
+    seq = _log_event(
+        conn, "merge_offer_cancelled",
+        {"offer_id": offer_id, "offerer_id": offer["offerer_id"],
+         "side": offer["offerer_side"], "unlocked_qty": offer["pair_count"]},
+    )
+    return {"offer_id": offer_id, "status": "withdrawn",
+            "unlocked_qty": offer["pair_count"], "event_seq": seq}
+
+
+def accept_merge_offer(conn: sqlite3.Connection, offer_id: int,
+                       invitee_id: str) -> dict:
+    """受邀户接单：交齐等量自由反向票，双方票销毁，托管币按约转入两户余额。"""
+    offer_id = _parse_int(offer_id, "邀约号")
+    _ensure_account(conn, invitee_id)
+
+    offer = conn.execute(
+        "SELECT * FROM merge_offers WHERE offer_id = ?", (offer_id,)
+    ).fetchone()
+    if offer is None:
+        raise ServiceError(f"邀约不存在: {offer_id}", 404)
+    if offer["status"] != "open":
+        raise ServiceError("该邀约已不是待接状态，接单被拒收", 409)
+    if offer["invitee_id"] != invitee_id:
+        raise ServiceError("只有受邀户可以接此邀约", 403)
+    # 定局先入账：待接邀约当即作废，接单一律拒收（邀约行惰性判废）。
+    _assert_market_open(conn)
+
+    pair_count = offer["pair_count"]
+    offerer_side = offer["offerer_side"]
+    invitee_side = _opposite(offerer_side)
+
+    # 受邀户交齐等量的自由反向票（自由票才有效；挂单/邀约锁定的票不能交）。
+    cur = conn.execute(
+        """
+        UPDATE tickets
+           SET free_qty = free_qty - ?
+         WHERE account_id = ? AND side = ? AND free_qty >= ?
+        """,
+        (pair_count, invitee_id, invitee_side, pair_count),
+    )
+    if cur.rowcount == 0:
+        # 票不够：邀约仍待接，账面照旧（不写任何流水、不改任何余额）。
+        raise ServiceError("受邀户自由反向票不足，接单被拒收；邀约仍待接")
+
+    # 发单人的票从邀约锁定仓直接销毁（条件不命中说明账实不符，整体回滚）。
+    cur = conn.execute(
+        """
+        UPDATE tickets
+           SET offer_locked_qty = offer_locked_qty - ?
+         WHERE account_id = ? AND side = ? AND offer_locked_qty >= ?
+        """,
+        (pair_count, offer["offerer_id"], offerer_side, pair_count),
+    )
+    if cur.rowcount == 0:
+        raise ServiceError("发单人邀约锁票账实不符，接单整体回滚")
+
+    # 托管币按约定转入两户自由余额（合计恰为对数 = 释放的托管币数）。
+    if offer["offerer_coins"] > 0:
+        conn.execute(
+            "UPDATE balances SET free_coins = free_coins + ?"
+            " WHERE account_id = ?",
+            (offer["offerer_coins"], offer["offerer_id"]),
+        )
+    if offer["invitee_coins"] > 0:
+        conn.execute(
+            "UPDATE balances SET free_coins = free_coins + ?"
+            " WHERE account_id = ?",
+            (offer["invitee_coins"], invitee_id),
+        )
+
+    conn.execute(
+        "UPDATE merge_offers SET status = 'filled', filled_at = datetime('now')"
+        " WHERE offer_id = ?",
+        (offer_id,),
+    )
+    seq = _log_event(
+        conn, "merge_offer_filled",
+        {"offer_id": offer_id, "offerer_id": offer["offerer_id"],
+         "invitee_id": invitee_id, "offerer_side": offerer_side,
+         "pair_count": pair_count,
+         "offerer_coins": offer["offerer_coins"],
+         "invitee_coins": offer["invitee_coins"]},
+    )
+    cur = conn.execute(
+        """
+        INSERT INTO merge_receipts
+            (offer_id, offerer_id, invitee_id, offerer_side, pair_count,
+             offerer_coins, invitee_coins, event_seq)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (offer_id, offer["offerer_id"], invitee_id, offerer_side,
+         pair_count, offer["offerer_coins"], offer["invitee_coins"], seq),
+    )
+    receipt_id = int(cur.lastrowid)
+    return {"receipt_id": receipt_id, "offer_id": offer_id,
+            "offerer_id": offer["offerer_id"], "invitee_id": invitee_id,
+            "offerer_side": offerer_side, "pair_count": pair_count,
+            "offerer_coins": offer["offerer_coins"],
+            "invitee_coins": offer["invitee_coins"],
+            "event_seq": seq, "status": "filled"}
 
 
 # ---------- 兑付（幂等） ----------

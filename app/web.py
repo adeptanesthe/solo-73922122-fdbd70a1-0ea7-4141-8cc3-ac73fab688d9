@@ -84,6 +84,29 @@ def api_redeem():
                    p.get("request_no"), p.get("side"), p.get("qty"))
 
 
+@api.post("/merge-offers")
+def api_create_merge_offer():
+    p = _payload()
+    return _handle(services.create_merge_offer,
+                   p.get("offerer_id"), p.get("invitee_id"),
+                   p.get("offerer_side"), p.get("pair_count"),
+                   p.get("offerer_coins"))
+
+
+@api.post("/merge-offers/<int:offer_id>/cancel")
+def api_cancel_merge_offer(offer_id):
+    p = _payload()
+    return _handle(services.cancel_merge_offer, offer_id,
+                   p.get("requester_id"))
+
+
+@api.post("/merge-offers/<int:offer_id>/accept")
+def api_accept_merge_offer(offer_id):
+    p = _payload()
+    return _handle(services.accept_merge_offer, offer_id,
+                   p.get("invitee_id"))
+
+
 @api.get("/accounts/<account_id>")
 def api_account(account_id):
     data = queries.get_account(account_id)
@@ -107,6 +130,31 @@ def api_order(order_id):
     if data is None:
         return jsonify({"error": "挂单不存在"}), 404
     return jsonify({"ok": True, "data": data})
+
+
+@api.get("/merge-offers")
+def api_merge_offers():
+    return jsonify({"ok": True, "data": queries.list_merge_offers(
+        status=request.args.get("status") or None,
+        page=request.args.get("page", 1),
+        page_size=request.args.get("page_size", 50),
+    )})
+
+
+@api.get("/merge-offers/<int:offer_id>")
+def api_merge_offer(offer_id):
+    data = queries.get_merge_offer(offer_id)
+    if data is None:
+        return jsonify({"error": "邀约不存在"}), 404
+    return jsonify({"ok": True, "data": data})
+
+
+@api.get("/merge-receipts")
+def api_merge_receipts():
+    return jsonify({"ok": True, "data": queries.list_merge_receipts(
+        page=request.args.get("page", 1),
+        page_size=request.args.get("page_size", 50),
+    )})
 
 @api.get("/health")
 def api_health():
@@ -161,6 +209,22 @@ def page_events():
     return render_template("events.html", data=data)
 
 
+def page_merge_offers():
+    status = request.args.get("status") or None
+    page = request.args.get("page", 1)
+    data = queries.list_merge_offers(status=status, page=page)
+    receipts = queries.list_merge_receipts(page=1, page_size=20)
+    return render_template("merge_offers.html", data=data,
+                           receipts=receipts, status=status or "")
+
+
+def page_merge_offer_detail(offer_id):
+    data = queries.get_merge_offer(offer_id)
+    if data is None:
+        abort(404)
+    return render_template("merge_offer_detail.html", o=data)
+
+
 def create_app() -> Flask:
     app = Flask(__name__)
     app.secret_key = "offline-prediction-market-drill"
@@ -173,6 +237,9 @@ def create_app() -> Flask:
     app.add_url_rule("/orders/<int:order_id>", view_func=page_order_detail)
     app.add_url_rule("/trades", view_func=page_trades)
     app.add_url_rule("/events", view_func=page_events)
+    app.add_url_rule("/merge-offers", view_func=page_merge_offers)
+    app.add_url_rule("/merge-offers/<int:offer_id>",
+                     view_func=page_merge_offer_detail)
 
     # 表单 POST（逻辑与 API 共用同一服务层）
     app.add_url_rule("/web/accounts", view_func=api_create_account,
@@ -184,6 +251,12 @@ def create_app() -> Flask:
     app.add_url_rule("/web/trades", view_func=api_report_trade, methods=["POST"])
     app.add_url_rule("/web/resolve", view_func=api_resolve, methods=["POST"])
     app.add_url_rule("/web/redeem", view_func=api_redeem, methods=["POST"])
+    app.add_url_rule("/web/merge-offers", view_func=api_create_merge_offer,
+                     methods=["POST"])
+    app.add_url_rule("/web/merge-offers/<int:offer_id>/cancel",
+                     view_func=api_cancel_merge_offer, methods=["POST"])
+    app.add_url_rule("/web/merge-offers/<int:offer_id>/accept",
+                     view_func=api_accept_merge_offer, methods=["POST"])
 
     @app.errorhandler(ServiceError)
     def handle_service_error(exc):
@@ -194,6 +267,11 @@ def create_app() -> Flask:
         return {"yes": "是票", "no": "否票", "open": "未结",
                 "cancelled": "已撤", "filled": "全成",
                 "invalidated": "已失效"}.get(value, value)
+
+    @app.template_filter("offer_status_zh")
+    def offer_status_zh(value):
+        return {"open": "待接", "withdrawn": "已撤回",
+                "filled": "已成交", "void": "定局作废"}.get(value, value)
 
     init_db()
     return app

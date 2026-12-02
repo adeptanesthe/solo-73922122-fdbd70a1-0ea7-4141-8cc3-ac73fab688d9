@@ -5,8 +5,9 @@
   <div class="card">
     <h2 style="margin-top:0">抵押币</h2>
     <table>
-      <tr><td>自由（可再动用/已兑回）</td><td class="num">{{ a.free_coins }}</td></tr>
+      <tr><td>自由（可再动用/已兑回/已退币）</td><td class="num">{{ a.free_coins }}</td></tr>
       <tr><td>托管中（按票份对应）</td><td class="num">{{ a.locked_coins }}</td></tr>
+      <tr><td>其中：合并退币已分回</td><td class="num">{{ a.merged_coins }}</td></tr>
       <tr><td>当前可兑份数</td><td class="num"><strong>{{ a.redeemable_qty }}</strong></td></tr>
     </table>
     <p class="muted">
@@ -17,12 +18,14 @@
   <div class="card">
     <h2 style="margin-top:0">票仓</h2>
     <table>
-      <tr><th>票种</th><th class="num">自由持有</th><th class="num">挂单锁定</th><th class="num">合计</th></tr>
+      <tr><th>票种</th><th class="num">自由持有</th><th class="num">挂单锁定</th>
+          <th class="num">邀约锁定</th><th class="num">合计</th></tr>
       {% for side in ['yes','no'] %}
       <tr>
         <td>{{ side|yesno_zh }}</td>
         <td class="num">{{ a.tickets[side].free }}</td>
         <td class="num">{{ a.tickets[side].locked }}</td>
+        <td class="num">{{ a.tickets[side].offer_locked }}</td>
         <td class="num">{{ a.tickets[side].total }}</td>
       </tr>
       {% endfor %}
@@ -30,7 +33,103 @@
   </div>
 </div>
 
-<h2>兑付回执</h2>
+<h2>发合并退币邀约</h2>
+<div class="card">
+  <p class="muted">
+    每对由 1 份本方票 + 1 份受邀户的反向票组成，成交时两份票一并销毁、退 1 枚托管币。
+    发出即锁住本方自由票，锁住的票不能再挂卖单；发单人可撤回解锁。
+    两户分币数为非负整数且合计等于对数。
+  </p>
+  <form method="post" action="/web/merge-offers" style="max-width:520px">
+    <label>发单人（本户）</label>
+    <input name="offerer_id" value="{{ a.account_id }}" required>
+    <label>受邀户</label>
+    <input name="invitee_id" placeholder="例如 bob" required>
+    <label>本方票种（受邀户交反向票）</label>
+    <select name="offerer_side">
+      <option value="yes">是票</option>
+      <option value="no">否票</option>
+    </select>
+    <label>对数（正整数，每对销毁 1 份本方票 + 1 份反向票，退 1 枚）</label>
+    <input name="pair_count" type="number" min="1" value="1" required>
+    <label>本方分几枚（受邀户分得 = 对数 − 本份数）</label>
+    <input name="offerer_coins" type="number" min="0" value="0" required>
+    <button type="submit">发出邀约（锁住本方自由票）</button>
+  </form>
+</div>
+
+<h2>我发出的邀约</h2>
+<table>
+  <tr><th>邀约号</th><th>受邀户</th><th>本方票种</th><th class="num">对数</th>
+      <th class="num">本方分币</th><th class="num">受邀分币</th><th>状态</th><th>操作</th></tr>
+  {% for o in a.offers %}
+  <tr>
+    <td><a href="{{ url_for('page_merge_offer_detail', offer_id=o.offer_id) }}">#{{ o.offer_id }}</a></td>
+    <td>{{ o.invitee_id }}</td>
+    <td>{{ o.offerer_side|yesno_zh }}</td>
+    <td class="num">{{ o.pair_count }}</td>
+    <td class="num">{{ o.offerer_coins }}</td>
+    <td class="num">{{ o.invitee_coins }}</td>
+    <td><span class="pill {{ o.effective_status }}">{{ o.effective_status|offer_status_zh }}</span></td>
+    <td>
+      {% if o.effective_status == 'open' %}
+      <form class="inline" method="post"
+            action="/web/merge-offers/{{ o.offer_id }}/cancel">
+        <input type="hidden" name="requester_id" value="{{ a.account_id }}">
+        <button class="gray" type="submit">撤回并解锁</button>
+      </form>
+      {% else %}—{% endif %}
+    </td>
+  </tr>
+  {% else %}<tr><td colspan="8" class="muted">暂无发出的邀约</td></tr>{% endfor %}
+</table>
+
+<h2>我受邀的邀约</h2>
+<table>
+  <tr><th>邀约号</th><th>发单人</th><th>需交票种</th><th class="num">对数</th>
+      <th class="num">我分得</th><th>状态</th><th>操作</th></tr>
+  {% for o in a.invited_offers %}
+  <tr>
+    <td><a href="{{ url_for('page_merge_offer_detail', offer_id=o.offer_id) }}">#{{ o.offer_id }}</a></td>
+    <td>{{ o.offerer_id }}</td>
+    <td>{{ o.invitee_side|yesno_zh }}</td>
+    <td class="num">{{ o.pair_count }}</td>
+    <td class="num">{{ o.invitee_coins }}</td>
+    <td><span class="pill {{ o.effective_status }}">{{ o.effective_status|offer_status_zh }}</span></td>
+    <td>
+      {% if o.effective_status == 'open' %}
+      <form class="inline" method="post"
+            action="/web/merge-offers/{{ o.offer_id }}/accept">
+        <input type="hidden" name="invitee_id" value="{{ a.account_id }}">
+        <button type="submit">接单（交 {{ o.pair_count }} 份自由{{ o.invitee_side|yesno_zh }}）</button>
+      </form>
+      {% else %}—{% endif %}
+    </td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="muted">暂无受邀邀约</td></tr>{% endfor %}
+</table>
+
+<h2>退币回执（合并退币，一邀约一张）</h2>
+<table>
+  <tr><th>回执号</th><th>邀约号</th><th>对方户</th><th>本方票种</th>
+      <th class="num">对数</th><th class="num">发单人分得</th><th class="num">受邀人分得</th>
+      <th>入账流水</th><th>时间(UTC)</th></tr>
+  {% for r in a.merge_receipts %}
+  <tr>
+    <td>{{ r.receipt_id }}</td>
+    <td><a href="{{ url_for('page_merge_offer_detail', offer_id=r.offer_id) }}">#{{ r.offer_id }}</a></td>
+    <td>{% if r.offerer_id == a.account_id %}{{ r.invitee_id }}{% else %}{{ r.offerer_id }}{% endif %}</td>
+    <td>{{ r.offerer_side|yesno_zh }}</td>
+    <td class="num">{{ r.pair_count }}</td>
+    <td class="num">{{ r.offerer_coins }}</td>
+    <td class="num">{{ r.invitee_coins }}</td>
+    <td class="num">#{{ r.event_seq }}</td>
+    <td>{{ r.created_at }}</td>
+  </tr>
+  {% else %}<tr><td colspan="9" class="muted">暂无退币回执</td></tr>{% endfor %}
+</table>
+
+<h2>兑付回执（胜票兑付，请求号幂等）</h2>
 <table>
   <tr><th>回执号</th><th>请求号</th><th>票种</th><th class="num">销毁份数</th>
       <th class="num">兑回抵押币</th><th>入账流水</th><th>时间(UTC)</th></tr>

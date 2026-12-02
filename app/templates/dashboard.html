@@ -11,6 +11,9 @@
       {% else %}<strong>未确认（可挂单、可报成交）</strong>{% endif %}
     </p>
     <p>未结挂单：<strong>{{ market.open_orders }}</strong> 笔</p>
+    <p>待接合并退币邀约：<strong>{{ market.open_offers }}</strong> 张
+      {% if market.void_offers %}<span class="muted">（另有 {{ market.void_offers }} 张因定局逻辑作废，锁票已归还）</span>{% endif %}
+    </p>
     <p>抵押托管币：<strong>{{ market.escrow_coins }}</strong> 枚</p>
     <p>各户自由抵押币合计：<strong>{{ market.total_free_coins }}</strong> 枚</p>
     <p>票份总量：是票 {{ market.total_yes }} / 否票 {{ market.total_no }}</p>
@@ -21,11 +24,13 @@
       {% if invariants.ok %}<span class="badge-ok">通过 ✓</span>
       {% else %}<span class="badge-bad">异常 ✗</span>{% endif %}
     </p>
-    <p class="muted">托管币 = 是票总量 = 否票总量；锁定票 = 未结挂单余量。</p>
+    <p class="muted">托管币 = 累计锁入 − 胜票兑付 − 合并退币；锁定票 = 未结挂单余量 + 待接邀约锁票。</p>
     <table>
       <tr><td>托管抵押币</td><td class="num">{{ invariants.escrow_coins }}</td></tr>
-      <tr><td>锁定票合计</td><td class="num">{{ invariants.locked_tickets }}</td></tr>
+      <tr><td>锁定票合计（挂单+邀约）</td><td class="num">{{ invariants.locked_tickets }}</td></tr>
       <tr><td>未结单余量</td><td class="num">{{ invariants.locked_in_open_orders }}</td></tr>
+      <tr><td>待接邀约锁票</td><td class="num">{{ invariants.locked_in_open_offers }}</td></tr>
+      <tr><td>已合并退币</td><td class="num">{{ invariants.merged_total }}</td></tr>
       <tr><td>已兑回自由币</td><td class="num">{{ invariants.free_coins }}</td></tr>
     </table>
   </div>

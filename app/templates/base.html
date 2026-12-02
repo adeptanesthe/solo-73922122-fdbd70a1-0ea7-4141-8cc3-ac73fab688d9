@@ -32,7 +32,7 @@
   .pill { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; }
   .pill.open { background:#e8f0fe; color:#174ea6; }
   .pill.filled { background:#e6f4ea; color:var(--ok); }
-  .pill.cancelled, .pill.invalidated { background:#f0f1f3; color:#6a737d; }
+  .pill.cancelled, .pill.invalidated, .pill.withdrawn, .pill.void { background:#f0f1f3; color:#6a737d; }
   .muted { color:#6a737d; font-size:12.5px; }
   a { color:var(--blue); }
   .pager { margin:14px 0; display:flex; gap:10px; align-items:center; }
@@ -46,6 +46,7 @@
   <a href="{{ url_for('page_dashboard') }}">总览</a>
   <a href="{{ url_for('page_accounts') }}">账户核对</a>
   <a href="{{ url_for('page_orders') }}">挂单</a>
+  <a href="{{ url_for('page_merge_offers') }}">合并退币邀约</a>
   <a href="{{ url_for('page_trades') }}">成交</a>
   <a href="{{ url_for('page_events') }}">入账流水</a>
 </header>

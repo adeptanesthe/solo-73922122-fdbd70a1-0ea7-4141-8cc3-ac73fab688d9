@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>合并退币邀约</h1>
+<p class="muted">
+  持票人可在定局前约另一户用相反的票合并退币：每对 = 1 份是票 + 1 份否票，
+  两份票销毁后退回 1 枚托管币，按约定分到两户。发邀约在
+  <a href="{{ url_for('page_accounts') }}">账户页</a> 操作。
+  定局先入账时，待接邀约当即逻辑作废（状态显示“定局作废”），锁票批量归还发单人，
+  定局过程不逐张读取或改写邀约。
+</p>
+
+<div class="pager">
+  <strong>状态筛选：</strong>
+  <a href="{{ url_for('page_merge_offers') }}">全部</a> |
+  <a href="{{ url_for('page_merge_offers', status='open') }}">待接</a> |
+  <a href="{{ url_for('page_merge_offers', status='filled') }}">已成交</a> |
+  <a href="{{ url_for('page_merge_offers', status='withdrawn') }}">已撤回</a>
+  <span class="muted">（共 {{ data.total }} 张）</span>
+</div>
+
+<table>
+  <tr>
+    <th>邀约号</th><th>发单人</th><th>受邀户</th><th>发单票种</th>
+    <th class="num">对数</th><th class="num">发单分币</th><th class="num">受邀分币</th>
+    <th>状态</th><th>创建时间(UTC)</th>
+  </tr>
+  {% for o in data.rows %}
+  <tr>
+    <td><a href="{{ url_for('page_merge_offer_detail', offer_id=o.offer_id) }}">#{{ o.offer_id }}</a></td>
+    <td><a href="{{ url_for('page_account_detail', account_id=o.offerer_id) }}">{{ o.offerer_id }}</a></td>
+    <td><a href="{{ url_for('page_account_detail', account_id=o.invitee_id) }}">{{ o.invitee_id }}</a></td>
+    <td>{{ o.offerer_side|yesno_zh }} / 受邀交{{ o.invitee_side|yesno_zh }}</td>
+    <td class="num">{{ o.pair_count }}</td>
+    <td class="num">{{ o.offerer_coins }}</td>
+    <td class="num">{{ o.invitee_coins }}</td>
+    <td><span class="pill {{ o.effective_status }}">{{ o.effective_status|offer_status_zh }}</span></td>
+    <td>{{ o.created_at }}</td>
+  </tr>
+  {% else %}<tr><td colspan="9" class="muted">暂无邀约</td></tr>{% endfor %}
+</table>
+
+<div class="pager">
+  {% if data.page > 1 %}
+    <a href="{{ url_for('page_merge_offers', status=status or None, page=data.page-1) }}">← 上一页</a>
+  {% endif %}
+  <span class="muted">第 {{ data.page }} / {{ data.pages }} 页</span>
+  {% if data.page < data.pages %}
+    <a href="{{ url_for('page_merge_offers', status=status or None, page=data.page+1) }}">下一页 →</a>
+  {% endif %}
+</div>
+
+<h2>最近退币回执（前 {{ receipts.rows|length }} 张）</h2>
+<table>
+  <tr><th>回执号</th><th>邀约号</th><th>发单人</th><th>受邀户</th>
+      <th class="num">对数</th><th class="num">发单分币</th><th class="num">受邀分币</th>
+      <th>入账流水</th><th>时间(UTC)</th></tr>
+  {% for r in receipts.rows %}
+  <tr>
+    <td>{{ r.receipt_id }}</td>
+    <td><a href="{{ url_for('page_merge_offer_detail', offer_id=r.offer_id) }}">#{{ r.offer_id }}</a></td>
+    <td>{{ r.offerer_id }}</td><td>{{ r.invitee_id }}</td>
+    <td class="num">{{ r.pair_count }}</td>
+    <td class="num">{{ r.offerer_coins }}</td>
+    <td class="num">{{ r.invitee_coins }}</td>
+    <td class="num">#{{ r.event_seq }}</td><td>{{ r.created_at }}</td>
+  </tr>
+  {% else %}<tr><td colspan="9" class="muted">暂无退币回执</td></tr>{% endfor %}
+</table>
+{% endblock %}
